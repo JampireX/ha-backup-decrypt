@@ -1,0 +1,24 @@
+[package]
+name = "ha-backup-decrypt"
+version = "1.0.0"
+description = "Decrypts Home Assistant backups"
+edition.workspace = true
+publish = false
+
+[lib]
+name = "ha_backup_decrypt_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+habackup = { path = "../crates/habackup" }
+# No "compression": frontend assets are embedded as is (they are small), which also keeps the
+# Brotli decoder and its multilingual static dictionary out of the exe.
+tauri = { version = "2.12", default-features = false, features = ["wry", "common-controls-v6", "dynamic-acl"] }
+tauri-plugin-dialog = "2.8"
+tauri-plugin-updater = "2.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }

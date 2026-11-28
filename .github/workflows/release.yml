@@ -1,0 +1,114 @@
+# Builds and tests on every push and pull request. On a push to main whose version
+# (src-tauri/tauri.conf.json) has no published GitHub Release yet, signs the portable exe
+# and publishes release vX.Y.Z with:
+#   HA-Backup-Decrypt.exe      the app
+#   HA-Backup-Decrypt.exe.sig  minisign signature (checked by the in-app updater)
+#   latest.json                updater manifest, read via releases/latest/download/latest.json
+# Releasing a version = `npm run bump -- patch` (or minor/major/x.y.z), commit, push to main.
+#
+# Repository secrets:
+#   TAURI_SIGNING_PRIVATE_KEY           updater signing key (tauri signer generate)
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  only if that key has a password
+name: release
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  ASSET: HA-Backup-Decrypt.exe
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Read version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          for file in package.json; do
+            [ "$(node -p "require('./$file').version")" = "$version" ] || { echo "::error::$file version differs from tauri.conf.json ($version)"; exit 1; }
+          done
+          grep -q "^version = \"$version\"" src-tauri/Cargo.toml || { echo "::error::src-tauri/Cargo.toml version differs from tauri.conf.json ($version)"; exit 1; }
+          state=$(gh release view "v$version" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "Version $version, release: $state"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Test
+        run: cargo test --locked -p habackup
+
+      - name: Build portable executable
+        run: npm run tauri build
+
+      - name: Keep the build
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ha-backup-decrypt-${{ steps.version.outputs.version }}-${{ github.sha }}
+          path: target/release/ha-backup-decrypt.exe
+          retention-days: 14
+
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.version.outputs.state != 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+          STATE: ${{ steps.version.outputs.state }}
+        run: |
+          tag="v$VERSION"
+          mkdir -p portable
+          cp target/release/ha-backup-decrypt.exe "portable/$ASSET"
+          npx tauri signer sign -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" --app-version "$VERSION" "portable/$ASSET"
+
+          previous=$(git tag --list 'v*' --sort=-v:refname | grep -vx "$tag" | head -n 1 || true)
+          range=${previous:+$previous..}HEAD
+          git log --no-merges --pretty='- %s' "$range" | grep -v -E '^- (chore(\(.*\))?: )?(release|bump) v?[0-9]' > portable/notes.md || true
+          [ -s portable/notes.md ] || echo "- Initial release" > portable/notes.md
+
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$ASSET"
+          node scripts/release-manifest.mjs "$VERSION" "portable/$ASSET" "$url" portable/notes.md > portable/latest.json
+          cat portable/latest.json
+
+          # A draft left by a failed run is replaced; the release goes public only with every file in place.
+          if [ "$STATE" = "draft" ]; then gh release delete "$tag" --yes; fi
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "HA Backup Decrypt $VERSION" --notes-file portable/notes.md \
+            "portable/$ASSET" "portable/$ASSET.sig" portable/latest.json
+          gh release edit "$tag" --draft=false --latest

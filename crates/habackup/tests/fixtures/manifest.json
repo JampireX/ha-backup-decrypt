@@ -1,0 +1,35 @@
+{
+  "key": "AB12-CD34-EF56-GH78-IJ90-KL12-MN34",
+  "legacyPassword": "old password",
+  "tree": {
+    "data/.storage/core.config_entries": "94ae2d33e093ea9d918df261709bc95f786fabd0430ddcce8e1b057e566b15ea",
+    "data/Case.txt": "e83189db38554920ea572093f9ad32facf682f28ccecdac085c1511735a2b492",
+    "data/Grüße-日本語.txt": "f682a5ef26796a5f98678d3a028d07c8853e6c5fc01005b55bd95852d00fc917",
+    "data/a:b?.txt": "26bd4b7bb5d68aa63e3e9f0b0be85e762249ba935ec9393b203443cc96ac40f7",
+    "data/case.txt": "b908e4daaf9d57fe9cb551a689a35c9a9e0fac85fdf11faaa0a1ba0e5efc06fd",
+    "data/con.yaml": "2221d452501b75e0a2c1cfef5764d433dbef54a0d558294d68defbeabac9cf37",
+    "data/configuration.yaml": "974e9432466ead2aaa7b1f03b15d8d78901ed116e93465de19ce830c1d059b13",
+    "data/deep/nested/dir/file.txt": "64896f89fd11190013b70103e603a1c5826e56b7fb7d2197ab279b0690043599",
+    "data/empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "data/secrets.yaml": "d940a80eacb85fe192af5f7f2a95bf58987899a59206e2499dec0eb6587f982e",
+    "data/secrets_hardlink.yaml": "d940a80eacb85fe192af5f7f2a95bf58987899a59206e2499dec0eb6587f982e",
+    "data/trailing.": "7445baaf4414cda35778e4a8f323ee8cf800c050a714ce4fd1c0fb0751c882a8",
+    "homeassistant.json": "6d26f98eb1e63ff2cf7cbfa03cbde82e39d3b9c39b2598aa2aacfe212af3a5ef"
+  },
+  "bigTree": {
+    "data/.storage/core.config_entries": "94ae2d33e093ea9d918df261709bc95f786fabd0430ddcce8e1b057e566b15ea",
+    "data/Case.txt": "e83189db38554920ea572093f9ad32facf682f28ccecdac085c1511735a2b492",
+    "data/Grüße-日本語.txt": "f682a5ef26796a5f98678d3a028d07c8853e6c5fc01005b55bd95852d00fc917",
+    "data/a:b?.txt": "26bd4b7bb5d68aa63e3e9f0b0be85e762249ba935ec9393b203443cc96ac40f7",
+    "data/blobs/big.bin": "107805b6ae39b319579064d32e5f7122a93df492142e8df5881c5fbc6e93a076",
+    "data/case.txt": "b908e4daaf9d57fe9cb551a689a35c9a9e0fac85fdf11faaa0a1ba0e5efc06fd",
+    "data/con.yaml": "2221d452501b75e0a2c1cfef5764d433dbef54a0d558294d68defbeabac9cf37",
+    "data/configuration.yaml": "974e9432466ead2aaa7b1f03b15d8d78901ed116e93465de19ce830c1d059b13",
+    "data/deep/nested/dir/file.txt": "64896f89fd11190013b70103e603a1c5826e56b7fb7d2197ab279b0690043599",
+    "data/empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "data/secrets.yaml": "d940a80eacb85fe192af5f7f2a95bf58987899a59206e2499dec0eb6587f982e",
+    "data/secrets_hardlink.yaml": "d940a80eacb85fe192af5f7f2a95bf58987899a59206e2499dec0eb6587f982e",
+    "data/trailing.": "7445baaf4414cda35778e4a8f323ee8cf800c050a714ce4fd1c0fb0751c882a8",
+    "homeassistant.json": "6d26f98eb1e63ff2cf7cbfa03cbde82e39d3b9c39b2598aa2aacfe212af3a5ef"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "HA Backup Decrypt",
+  "version": "1.0.0",
+  "identifier": "io.github.jampirex.habackupdecrypt",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "HA Backup Decrypt",
+        "visible": false,
+        "width": 720,
+        "height": 260,
+        "minWidth": 520,
+        "minHeight": 200,
+        "center": true,
+        "resizable": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png", "icons/icon.ico"]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/JampireX/ha-backup-decrypt/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU2ODE5OEQyQ0YzMDFCQzcKUldUSEd6RFAwcGlCVmdKL2JGZExob2NjQ01QN0VtMzBFam9LSnZXRmNqZGVMcStNSXhjZzUrZmcK",
+      "requireSignedVersion": true
+    }
+  }
+}
