@@ -3,6 +3,7 @@ name = "ha-backup-decrypt"
 version = "1.0.2"
 description = "Decrypts Home Assistant backups"
 edition.workspace = true
+license.workspace = true
 publish = false
 
 [lib]

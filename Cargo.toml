@@ -4,6 +4,7 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
+license = "MIT"
 
 # Argon2id and AES are unusably slow without optimisation, also in tests and dev builds.
 [profile.dev.package."*"]
