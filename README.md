@@ -39,10 +39,11 @@ It is useful when you need a single file out of a backup (an automation, `secret
 - **Every Home Assistant backup encryption format**: SecureTar v3 (Argon2id + XChaCha20-Poly1305, used since Home Assistant 2025), SecureTar v2 and the original v1 (AES-128-CBC). Unencrypted backups are extracted too.
 - **Key checked as you type.** The app tells you right away whether the key fits, before anything is written.
 - **Forgiving key input.** Extra spaces, lower case, missing or misplaced dashes are fixed automatically. You can paste the whole emergency kit text, drop the emergency kit `.txt` onto the window, or load it with **From file…**.
-- **Full or partial extraction.** Inner archives (`homeassistant.tar.gz`, every add-on, every folder) are unpacked into folders, or saved as decrypted `.tar.gz` files if you prefer.
+- **Folders or archives, your choice.** Inner archives (`homeassistant.tar.gz`, every add-on, every folder) are unpacked into folders, or saved as decrypted `.tar.gz` files if you prefer.
 - **Fast with many small files.** Decryption, decompression, archive parsing and file writing run in parallel on separate threads. A typical Home Assistant config with thousands of icons, `custom_components` and `.storage` files is written by a pool of up to 16 writer threads.
 - **Backups of any size.** Everything is streamed. Memory use stays flat whether the backup is 50 MB or 50 GB.
-- **All or nothing.** Output goes to a temporary `.partial` folder that is renamed only when everything succeeded. A wrong key, a damaged backup or **Cancel** leaves nothing behind.
+- **Nothing half-done is kept.** The key is checked before anything is written, and if decryption fails or is cancelled, the output folder is deleted again.
+- **Works on network shares and NAS folders**, including shares that only allow creating files: nothing is ever renamed, overwritten or modified in place.
 - **Damage detection.** Tampered or truncated backups are reported instead of silently producing broken files: v3 data is authenticated chunk by chunk, and gzip checksums are verified for every archive.
 - **Windows-safe output.** Linux file names that Windows rejects are adjusted, files differing only in letter case are both kept, and nothing can be written outside the output folder.
 - **Backup overview** before decrypting: name, creation date, Home Assistant version, type, size, encryption, and the list of parts with add-on names.
@@ -184,7 +185,7 @@ On a 4-core machine, unpacking 6,000 small files takes about half as long as wri
 | Could not write the result | Writing to the backup's folder failed: disk full, no permission, antivirus lock | Copy the backup to a folder you can write to (for example Documents) and try again. The error details show the exact file. |
 | Could not read the file | The backup could not be read: file locked, network drive disconnected | Copy the backup to a local disk |
 
-When something fails, the partially written output is removed, so you can simply fix the cause and run it again.
+When something fails or you cancel, the partially written output folder is deleted, so you can simply fix the cause and run it again. On a share that does not allow deleting (create-only or write-only folders), the app cannot clean up after itself; the error then says *Partially written files remain in …* with the folder to delete by hand.
 
 ## Privacy and security
 
@@ -206,6 +207,9 @@ The app checks [GitHub Releases](https://github.com/JampireX/ha-backup-decrypt/r
 You can check manually with **Check for updates** in the bottom right corner. A download that fails verification is discarded and the current version keeps running.
 
 ## FAQ
+
+**Does it work with backups on a network share or NAS?**
+Yes. The output folder is created next to the backup, on the share. The app only ever creates new files and folders; it never renames, overwrites or deletes anything it did not just create, so shares that only allow creating files work too. If a run fails or is cancelled on such a share, the partial output cannot be deleted by the app and the error message names the folder.
 
 **Does the app modify my backup?**
 No. The backup is only read. All output goes to a new folder.
@@ -263,8 +267,8 @@ The key is tried as typed first, then trimmed, then as a Home Assistant key foun
 
 1. The backup is read once to list its parts (seeking over data, so even huge files are listed in a moment) and to read `backup.json`.
 2. The key is checked against the first encrypted part. Nothing is written until it matches.
-3. Each part is opened on its own file handle and run through the pipeline described in [Performance](#performance), into `<name>_decrypted.partial`.
-4. After the last part, the app waits for every queued file to be written, then renames the folder to `<name>_decrypted`. Any error or cancel removes the `.partial` folder instead.
+3. The output folder `<name>_decrypted` is created (or `… (2)`, `… (3)` if taken). Each part is opened on its own file handle and run through the pipeline described in [Performance](#performance).
+4. After the last part, the app waits until every queued file is on disk. Any error or cancel deletes the output folder instead (retrying for a few seconds, since an antivirus may still be scanning fresh files); if the folder cannot be deleted, the error says so.
 
 ## Building from source
 

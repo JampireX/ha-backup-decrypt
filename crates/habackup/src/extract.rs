@@ -31,6 +31,8 @@ const SMALL_FILE_MAX: u64 = 4 * 1024 * 1024;
 const QUEUE_BYTES: u64 = 128 * 1024 * 1024;
 /// Per-job bookkeeping counted against the queue budget, so empty files cannot pile up.
 const JOB_COST: u64 = 4096;
+const REMOVE_ATTEMPTS: u32 = 4;
+const REMOVE_RETRY: Duration = Duration::from_millis(300);
 const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
 
 /// What happened while writing files, summed over the whole job.
@@ -499,11 +501,22 @@ pub fn extract_tar<R: Read>(reader: R, dest: &Path, writer: &mut Writer) -> Resu
     Ok(())
 }
 
-/// Removes a partially written output folder (best effort).
-pub fn remove_dir(path: &Path) {
-    if path.exists() {
+/// Removes a partially written output folder. Retries for a few seconds, because an
+/// antivirus may still hold files that were just written. Returns whether the folder is gone.
+pub fn remove_dir(path: &Path) -> bool {
+    for attempt in 1..=REMOVE_ATTEMPTS {
+        if !path.exists() {
+            return true;
+        }
         let _ = fs::remove_dir_all(path);
+        if !path.exists() {
+            return true;
+        }
+        if attempt < REMOVE_ATTEMPTS {
+            std::thread::sleep(REMOVE_RETRY * attempt);
+        }
     }
+    false
 }
 
 /// Opens a file for reading with a readable error.

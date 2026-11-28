@@ -71,7 +71,7 @@ export const t = {
     wrong_key: 'This key does not match the backup',
     unsupported: 'This SecureTar version is not supported, update the app',
     corrupted: 'The backup is damaged or was not downloaded completely',
-    cancelled: 'Cancelled, partially written files were removed',
+    cancelled: 'Cancelled',
     read: 'Could not read the file',
     write: 'Could not write the result',
     busy: 'A decryption is already running',

@@ -1,6 +1,6 @@
 //! Backup-level operations: inspect, check a key, decrypt into a folder.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,6 @@ const HEAD_SIZE: usize = 512;
 const META_MAX: u64 = 16 * 1024 * 1024;
 const READ_BUF: usize = 1024 * 1024;
 const OUTPUT_SUFFIX: &str = "_decrypted";
-const PARTIAL_SUFFIX: &str = ".partial";
 const META_NAMES: [&str; 2] = ["backup.json", "snapshot.json"];
 
 /// How the chosen file is laid out.
@@ -532,8 +531,20 @@ impl<'scope, 'env> Job<'scope, 'env> {
     }
 }
 
+/// Removes the output of a failed job; if that is impossible, says where it was left.
+fn cleanup(dir: &Path, error: Error) -> Error {
+    if extract::remove_dir(dir) {
+        error
+    } else {
+        Error::LeftOver { error: Box::new(error), path: dir.to_path_buf() }
+    }
+}
+
 /// Decrypts the backup into a new folder next to it (or `options.output_dir`).
-/// The folder appears only when everything succeeded; on failure nothing is left behind.
+///
+/// Files are written straight into the final folder: nothing is renamed or overwritten, so
+/// network shares that only allow creating files work too. If the job fails or is cancelled,
+/// the folder is deleted again ([`Error::LeftOver`] when even that is not allowed).
 pub fn decrypt(path: &Path, key: Option<&str>, options: &DecryptOptions, progress: &Progress) -> Result<Outcome, Error> {
     let mut keyring = Keyring::new(key.filter(|k| !k.is_empty()));
     resolve_key(path, &mut keyring)?;
@@ -543,11 +554,7 @@ pub fn decrypt(path: &Path, key: Option<&str>, options: &DecryptOptions, progres
     let (layout, _) = layout_of(&mut file, path)?;
     drop(file);
     let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-
-    let final_dir = options.output_dir.clone().unwrap_or_else(|| default_output_dir(path));
-    let mut work_name = final_dir.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-    work_name.push(PARTIAL_SUFFIX);
-    let work = unique_dir(&final_dir.with_file_name(work_name));
+    let output = unique_dir(&options.output_dir.clone().unwrap_or_else(|| default_output_dir(path)));
 
     // Every thread of the job lives in this scope: when it returns, nothing writes any more,
     // so a failed job's folder can be removed safely.
@@ -563,34 +570,50 @@ pub fn decrypt(path: &Path, key: Option<&str>, options: &DecryptOptions, progres
             encrypted: false,
             warnings: Vec::new(),
         };
-        job.writer.new_dir(&work)?;
+        job.writer.new_dir(&output)?;
         match layout {
-            Layout::Archive => job.archive(&work)?,
-            Layout::Single => job.single(size, &file_name, &work)?,
+            Layout::Archive => job.archive(&output)?,
+            Layout::Single => job.single(size, &file_name, &output)?,
         }
         let Job { writer, keyring, archives, encrypted, warnings, .. } = job;
         let stats = writer.finish()?;
         Ok::<_, Error>((stats, archives, encrypted, keyring.normalized(), warnings))
     });
-    let (stats, archives, encrypted, key_normalized, warnings) = match result {
-        Ok(done) => done,
-        Err(error) => {
-            extract::remove_dir(&work);
-            return Err(error);
-        }
-    };
-    let final_dir = unique_dir(&final_dir);
-    if let Err(error) = fs::rename(&work, &final_dir) {
-        extract::remove_dir(&work);
-        return Err(Error::Write { path: final_dir, source: error });
-    }
+    let (stats, archives, encrypted, key_normalized, warnings) = result.map_err(|error| cleanup(&output, error))?;
     progress.finish();
     Ok(Outcome {
-        output_dir: final_dir.to_string_lossy().into_owned(),
+        output_dir: output.to_string_lossy().into_owned(),
         stats,
         archives,
         encrypted,
         key_normalized,
         warnings,
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn cleanup_reports_undeletable_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("x_decrypted");
+        fs::create_dir(&output).unwrap();
+        fs::write(output.join("a.txt"), b"a").unwrap();
+        // A folder whose entries cannot be deleted, like a create-only network share.
+        fs::set_permissions(&output, fs::Permissions::from_mode(0o555)).unwrap();
+        let removable = fs::remove_file(output.join("a.txt")).is_ok();
+        if !removable {
+            let error = cleanup(&output, Error::Cancelled);
+            assert_eq!(error.code(), "cancelled");
+            assert!(matches!(&error, Error::LeftOver { path, .. } if *path == output));
+            assert!(error.detail().unwrap().contains("Partially written files remain"));
+        }
+        fs::set_permissions(&output, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(cleanup(&output, Error::Cancelled), Error::Cancelled));
+        assert!(!output.exists());
+    }
 }

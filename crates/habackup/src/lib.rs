@@ -46,6 +46,10 @@ pub enum Error {
     Write { path: PathBuf, source: io::Error },
     #[error("{0}")]
     Internal(String),
+    /// The job failed and its output folder could not be removed (e.g. a share that allows
+    /// creating files but not deleting them).
+    #[error("{error} (partially written files remain in {})", path.display())]
+    LeftOver { error: Box<Error>, path: PathBuf },
 }
 
 impl Error {
@@ -62,6 +66,7 @@ impl Error {
             Error::Read { .. } => "read",
             Error::Write { .. } => "write",
             Error::Internal(_) => "internal",
+            Error::LeftOver { error, .. } => error.code(),
         }
     }
 
@@ -72,6 +77,16 @@ impl Error {
             Error::Corrupted(detail) | Error::Internal(detail) => Some(detail.clone()),
             Error::Read { path, source } | Error::Write { path, source } => {
                 Some(format!("{}: {source}", path.display()))
+            }
+            Error::LeftOver { error, path } => {
+                let note = format!(
+                    "Partially written files remain in {}: the folder could not be deleted. Delete it by hand.",
+                    path.display()
+                );
+                Some(match error.detail() {
+                    Some(detail) => format!("{detail}\n{note}"),
+                    None => note,
+                })
             }
             _ => None,
         }
