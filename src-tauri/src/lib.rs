@@ -46,6 +46,16 @@ async fn inspect_backup(path: String) -> Result<habackup::Inspection, CmdError> 
     blocking(move || habackup::inspect(Path::new(&path))).await
 }
 
+/// The folder a decryption would create, for a chosen parent folder (None = the backup's folder).
+#[tauri::command]
+async fn output_dir(path: String, parent: Option<String>) -> Result<String, CmdError> {
+    blocking(move || {
+        let parent = parent.filter(|p| !p.trim().is_empty()).map(std::path::PathBuf::from);
+        Ok(habackup::output_dir_in(Path::new(&path), parent.as_deref()).to_string_lossy().into_owned())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn check_key(path: String, key: String) -> Result<habackup::KeyCheck, CmdError> {
     blocking(move || habackup::check_key(Path::new(&path), &key)).await
@@ -118,6 +128,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             inspect_backup,
+            output_dir,
             check_key,
             read_key_file,
             open_folder,

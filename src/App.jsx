@@ -14,6 +14,13 @@ function cleanPath(text) {
   return text.trim().replace(/^"(.*)"$/s, '$1').trim();
 }
 
+/** Folder part of a Windows or POSIX path. */
+function parentFolder(path) {
+  if (!path) return null;
+  const cut = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+  return cut > 0 ? path.slice(0, cut) : null;
+}
+
 function isKeyFile(path) {
   return /\.txt$/i.test(path);
 }
@@ -156,6 +163,9 @@ export default function App() {
   const [keyState, setKeyState] = useState({ status: 'idle' });
   const [keyError, setKeyError] = useState(null);
   const [unpack, setUnpack] = useStoredFlag(UNPACK_STORAGE, true);
+  // Folder in which the result folder is created; null = the backup's own folder.
+  const [outputParent, setOutputParent] = useState(null);
+  const [customOutput, setCustomOutput] = useState(null);
   const [running, setRunning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState(null);
@@ -187,6 +197,7 @@ export default function App() {
     const next = cleanPath(raw);
     setPathInput(next);
     setPath(next);
+    setOutputParent(null);
     setOutcome(null);
     setJobError(null);
     setProgress(null);
@@ -262,6 +273,23 @@ export default function App() {
   }, [path]);
 
   const infoPath = info?.path;
+
+  // Preview of the result folder in the chosen folder (numbered if the name is taken there).
+  useEffect(() => {
+    if (!infoPath || !outputParent) {
+      setCustomOutput(null);
+      return undefined;
+    }
+    let stale = false;
+    api
+      .outputDir(infoPath, outputParent)
+      .then((dir) => !stale && setCustomOutput(dir))
+      .catch(() => !stale && setCustomOutput(null));
+    return () => {
+      stale = true;
+    };
+  }, [infoPath, outputParent, info]);
+  const outputPreview = (outputParent && customOutput) || info?.outputDir;
   const encrypted = info ? info.encryption !== 'none' : null;
 
   useEffect(() => {
@@ -306,7 +334,7 @@ export default function App() {
     setJobError(null);
     setProgress(null);
     try {
-      await api.startDecrypt(info.path, encrypted ? key : '', unpack);
+      await api.startDecrypt(info.path, encrypted ? key : '', unpack, outputParent);
     } catch (error) {
       setRunning(false);
       setJobError(error);
@@ -334,7 +362,17 @@ export default function App() {
     if (picked) loadKeyFile(picked);
   };
 
+  const chooseOutput = async () => {
+    const picked = await api.pickFolder(outputParent || parentFolder(info?.path));
+    if (picked) {
+      setOutputParent(picked);
+      setOutcome(null);
+      setJobError(null);
+    }
+  };
+
   const reset = () => {
+    setOutputParent(null);
     setOutcome(null);
     setJobError(null);
     setPathInput('');
@@ -440,9 +478,21 @@ export default function App() {
               <div className="output">
                 <span className="output-label">{t.outputLabel}</span>
                 {/* Right-to-left box: a long path is cut at its start, the folder name stays visible. */}
-                <span className="output-path selectable" title={outcome?.outputDir || info.outputDir}>
-                  <bdi>{outcome?.outputDir || info.outputDir}</bdi>
+                <span className="output-path selectable" title={outcome?.outputDir || outputPreview}>
+                  <bdi>{outcome?.outputDir || outputPreview}</bdi>
                 </span>
+                {!running && (
+                  <span className="output-actions">
+                    <button type="button" className="link-button" title={t.changeOutputHint} onClick={chooseOutput}>
+                      {t.changeOutput}
+                    </button>
+                    {outputParent && (
+                      <button type="button" className="link-button" title={t.resetOutputHint} onClick={() => setOutputParent(null)}>
+                        {t.resetOutput}
+                      </button>
+                    )}
+                  </span>
+                )}
               </div>
               {running && <Progress progress={progress} info={info} cancelling={cancelling} onCancel={cancel} />}
               {!running && outcome && (

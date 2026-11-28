@@ -32,7 +32,7 @@ fn stage(name: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 fn unpack() -> DecryptOptions {
-    DecryptOptions { unpack: true, output_dir: None }
+    DecryptOptions { unpack: true, output_parent: None }
 }
 
 fn hashes(root: &Path) -> BTreeMap<String, String> {
@@ -112,7 +112,7 @@ fn v3_unpacks_everything() {
 #[test]
 fn v3_keeps_inner_archives_when_not_unpacking() {
     let (dir, path) = stage("v3.tar");
-    let options = DecryptOptions { unpack: false, output_dir: None };
+    let options = DecryptOptions { unpack: false, output_parent: None };
     decrypt(&path, Some(&key()), &options, &Progress::new()).unwrap();
     let out = dir.path().join("v3_decrypted");
     let ha = fs::read(out.join("homeassistant.tar.gz")).unwrap();
@@ -289,6 +289,24 @@ fn cancel_removes_output() {
 }
 
 #[test]
+fn output_in_another_folder() {
+    let (dir, path) = stage("v2.tar");
+    let elsewhere = dir.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let options = DecryptOptions { unpack: true, output_parent: Some(elsewhere.clone()) };
+    assert_eq!(habackup::output_dir_in(&path, Some(&elsewhere)), elsewhere.join("v2_decrypted"));
+    let outcome = decrypt(&path, Some(&key()), &options, &Progress::new()).unwrap();
+    assert_eq!(Path::new(&outcome.output_dir), elsewhere.join("v2_decrypted"));
+    assert!(elsewhere.join("v2_decrypted").join("homeassistant").join("data").join("configuration.yaml").is_file());
+    assert!(!dir.path().join("v2_decrypted").exists());
+
+    let missing = DecryptOptions { unpack: true, output_parent: Some(dir.path().join("missing")) };
+    let error = decrypt(&path, Some(&key()), &missing, &Progress::new()).unwrap_err();
+    assert_eq!(error.code(), "write", "{error:?}");
+    assert!(!dir.path().join("missing").exists());
+}
+
+#[test]
 fn second_run_gets_numbered_folder() {
     let (dir, path) = stage("v2.tar");
     decrypt(&path, Some(&key()), &unpack(), &Progress::new()).unwrap();
@@ -319,6 +337,11 @@ fn many_files_backup(dir: &Path, count: usize) -> PathBuf {
         let name = format!("data/www/icons/set{}/icon-{index}.svg", index % 20);
         inner.append_data(&mut header, name, body.as_bytes()).unwrap();
     }
+    let mut header = tar::Header::new_gnu();
+    header.set_size(0);
+    header.set_mode(0o755);
+    header.set_entry_type(tar::EntryType::Directory);
+    inner.append_data(&mut header, "data/www/empty/", &[][..]).unwrap();
     let inner = inner.into_inner().unwrap().finish().unwrap();
     let path = dir.join("many.tar");
     let mut outer = tar::Builder::new(fs::File::create(&path).unwrap());
@@ -352,6 +375,8 @@ fn many_small_files() {
     }
     let written: usize = fs::read_dir(&icons).unwrap().map(|d| fs::read_dir(d.unwrap().path()).unwrap().count()).sum();
     assert_eq!(written, COUNT);
+    let empty = icons.parent().unwrap().join("empty");
+    assert!(empty.is_dir() && fs::read_dir(&empty).unwrap().count() == 0, "empty folder from the archive is missing");
 }
 
 #[test]

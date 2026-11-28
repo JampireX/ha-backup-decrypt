@@ -20,6 +20,7 @@ use serde::Serialize;
 
 pub use backup::{
     DecryptOptions, Inspection, KeyCheck, KeyStatus, Layout, Meta, Outcome, check_key, decrypt, default_output_dir,
+    output_dir_in,
     inspect,
 };
 pub use securetar::Encryption;

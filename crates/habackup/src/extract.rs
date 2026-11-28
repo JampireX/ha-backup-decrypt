@@ -31,6 +31,8 @@ const SMALL_FILE_MAX: u64 = 4 * 1024 * 1024;
 const QUEUE_BYTES: u64 = 128 * 1024 * 1024;
 /// Per-job bookkeeping counted against the queue budget, so empty files cannot pile up.
 const JOB_COST: u64 = 4096;
+/// Writer threads when the output is on a network share.
+const NETWORK_WRITERS: usize = 32;
 const REMOVE_ATTEMPTS: u32 = 4;
 const REMOVE_RETRY: Duration = Duration::from_millis(300);
 const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
@@ -134,27 +136,49 @@ fn set_mtime(file: &File, mtime: Option<u64>) {
     }
 }
 
-/// A small file waiting for a writer thread.
-struct WriteJob {
-    path: PathBuf,
-    data: Vec<u8>,
-    mtime: Option<u64>,
+/// Creates a new file. Its folder is created only if the create says it is missing: folders are
+/// not made up front, because on a network share every mkdir or existence check is a round trip.
+fn create_file(path: &Path) -> Result<File, Error> {
+    let open = || OpenOptions::new().write(true).create_new(true).open(path);
+    match open() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+            }
+            open().map_err(|e| write_error(path, e))
+        }
+        result => result.map_err(|e| write_error(path, e)),
+    }
+}
+
+/// Work for a writer thread.
+enum WriteJob {
+    /// A small file, already in memory.
+    File { path: PathBuf, data: Vec<u8>, mtime: Option<u64> },
+    /// A folder listed in the archive (it may stay empty, so it is created explicitly).
+    Dir(PathBuf),
 }
 
 impl WriteJob {
     fn cost(&self) -> u64 {
-        self.data.len() as u64 + JOB_COST
+        match self {
+            WriteJob::File { data, .. } => data.len() as u64 + JOB_COST,
+            WriteJob::Dir(_) => JOB_COST,
+        }
     }
 
-    fn run(&self) -> Result<(), Error> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&self.path)
-            .map_err(|e| write_error(&self.path, e))?;
-        file.write_all(&self.data).map_err(|e| write_error(&self.path, e))?;
-        // On the open handle: reopening just to set the time would cost a second create/scan.
-        set_mtime(&file, self.mtime);
+    fn run(&self, progress: &Progress) -> Result<(), Error> {
+        match self {
+            WriteJob::File { path, data, mtime } => {
+                let mut file = create_file(path)?;
+                file.write_all(data).map_err(|e| write_error(path, e))?;
+                // On the open handle: reopening just to set the time would cost a second create/scan.
+                set_mtime(&file, *mtime);
+                progress.add_written(data.len() as u64);
+                progress.add_file();
+            }
+            WriteJob::Dir(path) => fs::create_dir_all(path).map_err(|e| write_error(path, e))?,
+        }
         Ok(())
     }
 }
@@ -201,13 +225,9 @@ impl Pool {
             let result = if progress.is_cancelled() {
                 Err(Error::Cancelled)
             } else {
-                catch_unwind(AssertUnwindSafe(|| job.run()))
+                catch_unwind(AssertUnwindSafe(|| job.run(progress)))
                     .unwrap_or_else(|_| Err(Error::Internal("a writer thread crashed".into())))
             };
-            if result.is_ok() {
-                progress.add_written(job.data.len() as u64);
-                progress.add_file();
-            }
             let mut state = self.lock();
             state.bytes -= job.cost();
             state.pending -= 1;
@@ -238,10 +258,43 @@ pub struct Writer<'env> {
     pub stats: Stats,
 }
 
-/// Writer threads: file creation waits on the disk and the antivirus, not the CPU, so more
-/// threads than cores pay off.
-fn writer_threads() -> usize {
+/// Writer threads. Creating a file waits on the disk, the antivirus or the network rather than
+/// the CPU, so more threads than cores pay off. On a network share every file costs several
+/// round trips (create, write, set time, close), so many more requests are kept in flight.
+fn writer_threads(output: &Path) -> usize {
+    if is_network_path(output) {
+        return NETWORK_WRITERS;
+    }
     std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_mul(2).clamp(4, 16)
+}
+
+/// Whether `path` is on a network share: a UNC path or a mapped network drive.
+#[cfg(windows)]
+pub fn is_network_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    unsafe extern "system" {
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    const DRIVE_REMOTE: u32 = 4;
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let letter = match prefix.kind() {
+        Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return true,
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter,
+        _ => return false,
+    };
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` is a NUL-terminated UTF-16 string that outlives the call.
+    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+}
+
+/// Whether `path` is on a network share (only detected on Windows).
+#[cfg(not(windows))]
+pub fn is_network_path(_path: &Path) -> bool {
+    false
 }
 
 /// Windows compares names case-insensitively; claims do the same on every system so the
@@ -251,9 +304,10 @@ fn claim_key(path: &Path) -> String {
 }
 
 impl<'env> Writer<'env> {
-    pub fn new<'scope>(scope: &'scope Scope<'scope, 'env>, progress: &'env Progress) -> Self {
+    /// `output` is the folder everything goes to; it decides how many writer threads run.
+    pub fn new<'scope>(scope: &'scope Scope<'scope, 'env>, progress: &'env Progress, output: &Path) -> Self {
         let pool = Arc::new(Pool::default());
-        for _ in 0..writer_threads() {
+        for _ in 0..writer_threads(output) {
             let pool = pool.clone();
             scope.spawn(move || pool.worker(progress));
         }
@@ -268,39 +322,46 @@ impl<'env> Writer<'env> {
         self.claims.get(&claim_key(path)).copied()
     }
 
+    /// The output folder is new and only this writer puts things into it, so the claims are the
+    /// complete picture: the disk is never asked (on a share that is a round trip per file).
     fn taken(&self, path: &Path) -> bool {
-        self.claim(path).is_some() || path.exists()
+        self.claim(path).is_some()
     }
 
-    /// Creates `path` and its parents unless already done.
-    fn make_dir(&mut self, path: &Path) -> Result<(), Error> {
-        if self.claim(path) == Some(Claim::Dir) {
-            return Ok(());
-        }
-        for ancestor in path.ancestors().skip(1) {
+    /// Reserves `path` and its parents as folders, without touching the disk.
+    fn claim_dirs(&mut self, path: &Path) -> Result<(), Error> {
+        for ancestor in path.ancestors() {
             match self.claim(ancestor) {
-                Some(Claim::Dir) => break,
+                Some(Claim::Dir) => return Ok(()),
                 Some(Claim::File) => {
                     let error = io::Error::new(io::ErrorKind::AlreadyExists, "a file has this folder's name");
                     return Err(write_error(ancestor, error));
                 }
-                None => {}
+                None => {
+                    self.claims.insert(claim_key(ancestor), Claim::Dir);
+                }
             }
         }
-        fs::create_dir_all(path).map_err(|e| write_error(path, e))?;
-        self.claims.insert(claim_key(path), Claim::Dir);
         Ok(())
     }
 
-    /// A directory from an archive; renamed only when a file already has its name.
+    /// Creates `path` (and its parents) right away. Only for the few top folders of the output.
+    fn make_dir(&mut self, path: &Path) -> Result<(), Error> {
+        self.claim_dirs(path)?;
+        fs::create_dir_all(path).map_err(|e| write_error(path, e))
+    }
+
+    /// A directory from an archive; renamed only when a file already has its name. Created by
+    /// the writer pool.
     pub fn dir(&mut self, path: &Path) -> Result<PathBuf, Error> {
-        let path = if self.claim(path) == Some(Claim::File) || path.is_file() {
+        let path = if self.claim(path) == Some(Claim::File) {
             self.stats.renamed += 1;
             next_free(path, |p| self.taken(p))
         } else {
             path.to_path_buf()
         };
-        self.make_dir(&path)?;
+        self.claim_dirs(&path)?;
+        self.submit(WriteJob::Dir(path.clone()))?;
         self.stats.dirs += 1;
         Ok(path)
     }
@@ -316,7 +377,7 @@ impl<'env> Writer<'env> {
     /// names differing only in case).
     fn place_file(&mut self, target: &Path, renamed: bool) -> Result<PathBuf, Error> {
         if let Some(parent) = target.parent() {
-            self.make_dir(parent)?;
+            self.claim_dirs(parent)?;
         }
         let path = next_free(target, |p| self.taken(p));
         if renamed || path != target {
@@ -384,7 +445,7 @@ impl<'env> Writer<'env> {
                 }
                 self.stats.files += 1;
                 self.stats.bytes += size;
-                self.submit(WriteJob { path: path.clone(), data, mtime })?;
+                self.submit(WriteJob::File { path: path.clone(), data, mtime })?;
             }
             _ => {
                 let written = self.stream(reader, &path, mtime)?;
@@ -399,7 +460,7 @@ impl<'env> Writer<'env> {
     /// Copies `reader` into a new file on this thread. Read errors are damaged input, write
     /// errors are disk errors.
     fn stream<R: Read>(&self, reader: &mut R, path: &Path, mtime: Option<u64>) -> Result<u64, Error> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| write_error(path, e))?;
+        let mut file = create_file(path)?;
         let mut buf = vec![0u8; COPY_BUF];
         let mut total = 0u64;
         loop {
@@ -421,6 +482,9 @@ impl<'env> Writer<'env> {
     fn copy(&mut self, source: &Path, target: &Path, renamed: bool, mtime: Option<u64>) -> Result<PathBuf, Error> {
         self.flush()?;
         let path = self.place_file(target, renamed)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+        }
         let size = fs::copy(source, &path).map_err(|e| write_error(&path, e))?;
         if let Ok(file) = OpenOptions::new().write(true).open(&path) {
             set_mtime(&file, mtime);

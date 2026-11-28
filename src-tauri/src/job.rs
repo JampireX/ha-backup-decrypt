@@ -34,7 +34,13 @@ pub fn busy() -> bool {
 }
 
 #[tauri::command]
-pub fn decrypt_start(app: AppHandle, path: String, key: String, unpack: bool) -> Result<(), CmdError> {
+pub fn decrypt_start(
+    app: AppHandle,
+    path: String,
+    key: String,
+    unpack: bool,
+    output_parent: Option<String>,
+) -> Result<(), CmdError> {
     let progress = Arc::new(Progress::new());
     {
         let mut slot = current();
@@ -56,7 +62,8 @@ pub fn decrypt_start(app: AppHandle, path: String, key: String, unpack: bool) ->
                 }
             })
         };
-        let options = DecryptOptions { unpack, output_dir: None };
+        let output_parent = output_parent.filter(|p| !p.trim().is_empty()).map(PathBuf::from);
+        let options = DecryptOptions { unpack, output_parent };
         let key = Some(key.as_str()).filter(|k| !k.trim().is_empty());
         let result = catch_unwind(AssertUnwindSafe(|| habackup::decrypt(&PathBuf::from(&path), key, &options, &progress)));
         done.store(true, Ordering::SeqCst);

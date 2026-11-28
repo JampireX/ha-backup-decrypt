@@ -101,8 +101,8 @@ pub struct KeyCheck {
 pub struct DecryptOptions {
     /// Extract inner archives into folders instead of saving decrypted `.tar.gz` files.
     pub unpack: bool,
-    /// Output folder; by default `<backup name>_decrypted` next to the backup.
-    pub output_dir: Option<PathBuf>,
+    /// Folder in which `<backup name>_decrypted` is created; by default the backup's own folder.
+    pub output_parent: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -143,7 +143,12 @@ pub fn archive_stem(name: &str) -> Option<&str> {
 
 /// `<name>_decrypted` next to the backup, `(2)`, `(3)`... if taken.
 pub fn default_output_dir(path: &Path) -> PathBuf {
-    let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    output_dir_in(path, None)
+}
+
+/// `<name>_decrypted` (or `… (2)`, `… (3)` if taken) inside `parent`, by default the backup's folder.
+pub fn output_dir_in(path: &Path, parent: Option<&Path>) -> PathBuf {
+    let parent = parent.map(Path::to_path_buf).or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
     let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "backup".into());
     let stem = archive_stem(&file_name)
         .map(str::to_string)
@@ -554,7 +559,13 @@ pub fn decrypt(path: &Path, key: Option<&str>, options: &DecryptOptions, progres
     let (layout, _) = layout_of(&mut file, path)?;
     drop(file);
     let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let output = unique_dir(&options.output_dir.clone().unwrap_or_else(|| default_output_dir(path)));
+    if let Some(parent) = &options.output_parent
+        && !parent.is_dir()
+    {
+        let error = io::Error::new(io::ErrorKind::NotFound, "the output folder does not exist");
+        return Err(Error::Write { path: parent.clone(), source: error });
+    }
+    let output = output_dir_in(path, options.output_parent.as_deref());
 
     // Every thread of the job lives in this scope: when it returns, nothing writes any more,
     // so a failed job's folder can be removed safely.
@@ -565,7 +576,7 @@ pub fn decrypt(path: &Path, key: Option<&str>, options: &DecryptOptions, progres
             options,
             keyring,
             progress,
-            writer: Writer::new(scope, progress),
+            writer: Writer::new(scope, progress, &output),
             archives: 0,
             encrypted: false,
             warnings: Vec::new(),

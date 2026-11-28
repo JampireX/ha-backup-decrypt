@@ -3,6 +3,7 @@
 [![Latest release](https://img.shields.io/github/v/release/JampireX/ha-backup-decrypt?label=release)](https://github.com/JampireX/ha-backup-decrypt/releases/latest)
 [![Build](https://github.com/JampireX/ha-backup-decrypt/actions/workflows/release.yml/badge.svg)](https://github.com/JampireX/ha-backup-decrypt/actions/workflows/release.yml)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A small, portable Windows app that decrypts and extracts **Home Assistant backups**. Pick the backup `.tar`, paste your encryption key, and a folder with the contents of the backup appears right next to it. There is nothing to install, it works without Home Assistant or Python, and the backup itself is never modified.
 
@@ -30,6 +31,7 @@ It is useful when you need a single file out of a backup (an automation, `secret
 - [Project structure](#project-structure)
 - [Testing](#testing)
 - [Releasing](#releasing)
+- [License](#license)
 - [Disclaimer](#disclaimer)
 
 ---
@@ -41,6 +43,7 @@ It is useful when you need a single file out of a backup (an automation, `secret
 - **Forgiving key input.** Extra spaces, lower case, missing or misplaced dashes are fixed automatically. You can paste the whole emergency kit text, drop the emergency kit `.txt` onto the window, or load it with **From file…**.
 - **Folders or archives, your choice.** Inner archives (`homeassistant.tar.gz`, every add-on, every folder) are unpacked into folders, or saved as decrypted `.tar.gz` files if you prefer.
 - **Fast with many small files.** Decryption, decompression, archive parsing and file writing run in parallel on separate threads. A typical Home Assistant config with thousands of icons, `custom_components` and `.storage` files is written by a pool of up to 16 writer threads.
+- **Result next to the backup or anywhere you like.** By default the output folder is created in the backup's folder; **Change…** picks another one, for example a local disk for a backup on a NAS.
 - **Backups of any size.** Everything is streamed. Memory use stays flat whether the backup is 50 MB or 50 GB.
 - **Nothing half-done is kept.** The key is checked before anything is written, and if decryption fails or is cancelled, the output folder is deleted again.
 - **Works on network shares and NAS folders**, including shares that only allow creating files: nothing is ever renamed, overwritten or modified in place.
@@ -68,7 +71,7 @@ Windows SmartScreen may warn about an unrecognized app on first start, because t
 3. **Enter the key** if the backup is encrypted: paste it, drop the emergency kit `.txt` onto the window, or click **From file…**. A green check means the key fits.
 4. Leave **Unpack inner archives** on to get plain folders, or turn it off to get decrypted `.tar.gz` files.
 5. Click **Decrypt** (or **Extract** for an unencrypted backup) and wait for the progress bar.
-6. Click **Open folder**. The result is in `<backup name>_decrypted` next to the backup.
+6. Click **Open folder**. The result is in `<backup name>_decrypted` next to the backup, or in the folder you picked with **Change…** next to *Output*.
 
 ## Where to find the encryption key
 
@@ -118,9 +121,10 @@ You can also open a **single inner archive** that was taken out of a backup earl
 
 | Option | Default | Effect |
 |---|---|---|
-| Unpack inner archives | On | On: each inner archive becomes a folder with its files. Off: inner archives are saved decrypted as `.tar.gz` / `.tar`, without extracting them. |
+| Unpack inner archives | On | On: each inner archive becomes a folder with its files. Off: inner archives are saved decrypted as `.tar.gz` / `.tar`, without extracting them. Remembered between runs. |
+| Output folder | The backup's folder | **Change…** next to *Output* picks the folder in which `<backup name>_decrypted` is created; **Reset** goes back to the backup's folder. Every newly opened backup starts with its own folder again. |
 
-The option is remembered between runs. The output location is always next to the backup and is shown before you start.
+The exact output path is shown before you start.
 
 ## How file names are adjusted for Windows
 
@@ -166,7 +170,8 @@ backup.tar ──▶ read + decrypt ──▶ gunzip ──▶ parse tar ──�
 ```
 
 - Reading and decryption, gzip decompression and tar parsing each run on their own thread, connected by small bounded buffers (a few MB).
-- Files up to 4 MB are read into memory and written by a pool of writer threads (twice the number of CPU cores, between 4 and 16), so many files are created at once. At most 128 MB is queued at any time.
+- Files up to 4 MB are read into memory and written by a pool of writer threads (twice the number of CPU cores, between 4 and 16; 32 when the output is on a network share), so many files are created at once. At most 128 MB is queued at any time.
+- The archive-reading thread never waits for the disk: the output folder is new, so names are reserved in memory instead of asking the file system whether they exist, and folders are created by the writer threads when first needed. On a network share each such question would be a network round trip.
 - Larger files are streamed straight to disk.
 - Each file is opened exactly once; its modification time is set on the same handle.
 - The key is derived once per backup (Argon2id is deliberately slow) and reused for every inner archive.
@@ -209,7 +214,7 @@ You can check manually with **Check for updates** in the bottom right corner. A 
 ## FAQ
 
 **Does it work with backups on a network share or NAS?**
-Yes. The output folder is created next to the backup, on the share. The app only ever creates new files and folders; it never renames, overwrites or deletes anything it did not just create, so shares that only allow creating files work too. If a run fails or is cancelled on such a share, the partial output cannot be deleted by the app and the error message names the folder.
+Yes. By default the output folder is created next to the backup, on the share; with **Change…** you can put it on a local disk instead, which is usually faster and works even when the share is read-only. The app only ever creates new files and folders; it never renames, overwrites or deletes anything it did not just create, so shares that only allow creating files work too. If a run fails or is cancelled on such a share, the partial output cannot be deleted by the app and the error message names the folder.
 
 **Does the app modify my backup?**
 No. The backup is only read. All output goes to a new folder.
@@ -345,6 +350,10 @@ Salts are random, so regenerated fixtures differ byte for byte but have the same
 The [release workflow](.github/workflows/release.yml) builds and tests every push on Windows. On `main`, when no release exists for the version yet, it signs the exe, writes the update manifest `latest.json`, and publishes release `vX.Y.Z` with `HA-Backup-Decrypt.exe`, its `.sig` signature and `latest.json`. Installed copies pick the release up on their next update check.
 
 The workflow needs the repository secret `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has a password), created with `npx tauri signer generate`. The matching public key is in `src-tauri/tauri.conf.json`. Installed copies only accept updates signed with that key.
+
+## License
+
+[MIT](LICENSE). Use, modify and share it freely.
 
 ## Disclaimer
 
