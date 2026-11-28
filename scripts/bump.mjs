@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sets the app version in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json.
+// Sets the app version in package.json, package-lock.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json and Cargo.lock.
 // Usage: npm run bump -- 1.2.3   (or: patch | minor | major)
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -37,6 +37,9 @@ function replaceIn(name, pattern, replacement) {
 }
 
 replaceIn('package.json', /("version":\s*")[^"]+(")/, `$1${next}$2`);
+// package-lock.json: the root "version" and packages[""].version (the first two "version" keys).
+replaceIn('package-lock.json', /^(\s{2}"version":\s*")[^"]+(")/m, `$1${next}$2`);
+replaceIn('package-lock.json', /(\n\s{4}"":\s*\{[^}]*?"version":\s*")[^"]+(")/, `$1${next}$2`);
 replaceIn('src-tauri/tauri.conf.json', /("version":\s*")[^"]+(")/, `$1${next}$2`);
 replaceIn('src-tauri/Cargo.toml', /^(version\s*=\s*")[^"]+(")/m, `$1${next}$2`);
 replaceIn('Cargo.lock', /(name = "ha-backup-decrypt"\nversion = ")[^"]+(")/, `$1${next}$2`);

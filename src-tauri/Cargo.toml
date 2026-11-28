@@ -1,6 +1,6 @@
 [package]
 name = "ha-backup-decrypt"
-version = "1.0.0"
+version = "1.0.1"
 description = "Decrypts Home Assistant backups"
 edition.workspace = true
 publish = false
