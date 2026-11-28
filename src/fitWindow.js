@@ -34,7 +34,8 @@ export function useFitWindow(measure, observed, onFirstFit) {
       }
       running = true;
       try {
-        if (!manual && !(await win.isMaximized())) {
+        // Minimized windows report a zero height; maximized ones keep the size Windows gave them.
+        if (!manual && !(await win.isMaximized()) && !(await win.isMinimized())) {
           await resize();
         }
       } catch {
@@ -86,9 +87,16 @@ export function useFitWindow(measure, observed, onFirstFit) {
 
     const observer = new ResizeObserver(schedule);
     for (const element of observed()) if (element) observer.observe(element);
-    const unlisten = win.onResized(() => {
+    const unlisten = win.onResized(async () => {
+      if (expected == null || running || Math.abs(window.innerHeight - expected) <= TOLERANCE) return;
+      // Minimizing or maximizing is not a manual resize: fitting resumes after restoring.
+      try {
+        if ((await win.isMinimized()) || (await win.isMaximized())) return;
+      } catch {
+        return;
+      }
       // A height we did not ask for means the user resized the window by hand.
-      if (expected != null && Math.abs(window.innerHeight - expected) > TOLERANCE && !running) manual = true;
+      if (!running && Math.abs(window.innerHeight - expected) > TOLERANCE) manual = true;
     });
     schedule();
 

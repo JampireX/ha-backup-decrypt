@@ -46,6 +46,8 @@ const TAR_MAGIC_OFFSET: usize = 257;
 /// How much plaintext is checked to decide whether a v1/v2 key is right.
 const PROBE_SIZE: usize = 512;
 const READ_CHUNK: usize = 64 * 1024;
+/// Smallest possible v1 file: the salt and one cipher block.
+const V1_MIN_SIZE: usize = 2 * AES_BLOCK;
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -184,7 +186,7 @@ pub fn classify(head: &[u8]) -> Encryption {
             3 => Encryption::V3,
             _ => Encryption::V1,
         }
-    } else if looks_like_archive(head) {
+    } else if looks_like_archive(head) || head.len() < V1_MIN_SIZE {
         Encryption::None
     } else {
         Encryption::V1
@@ -333,10 +335,11 @@ impl<R: Read> Read for Plaintext<R> {
 pub fn open<R: Read>(mut reader: R, size: Option<u64>, keyring: &mut Keyring) -> Result<(Plaintext<R>, Encryption), Error> {
     match sniff(&mut reader)? {
         Sniffed::Plain { head } => Ok((Plaintext::Plain(Cursor::new(head).chain(reader)), Encryption::None)),
+        // Too short to be encrypted at all: hand it on as is (the caller sees it is no archive).
+        Sniffed::Legacy { head } if head.len() < V1_MIN_SIZE => {
+            Ok((Plaintext::Plain(Cursor::new(head).chain(reader)), Encryption::None))
+        }
         Sniffed::Legacy { head } => {
-            if head.len() < AES_BLOCK * 2 {
-                return Err(Error::NotBackup);
-            }
             let (salt, start) = head.split_at(AES_BLOCK);
             let key = keyring.aes_key_for(salt, start)?;
             let source = Cursor::new(start.to_vec()).chain(reader);
@@ -585,5 +588,6 @@ mod tests {
         assert_eq!(classify(b"SecureTar\x03\0\0\0\0\0\0"), Encryption::V3);
         assert_eq!(classify(b"\x1f\x8b\x08\0"), Encryption::None);
         assert_eq!(classify(&[7u8; 64]), Encryption::V1);
+        assert_eq!(classify(&[7u8; 20]), Encryption::None);
     }
 }

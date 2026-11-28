@@ -255,6 +255,8 @@ pub struct Writer<'env> {
     pool: Arc<Pool>,
     progress: &'env Progress,
     claims: HashMap<String, Claim>,
+    /// Folders moved to `name (2)` because a file already had their name: claim key → new path.
+    moved: HashMap<String, PathBuf>,
     pub stats: Stats,
 }
 
@@ -311,7 +313,7 @@ impl<'env> Writer<'env> {
             let pool = pool.clone();
             scope.spawn(move || pool.worker(progress));
         }
-        Writer { pool, progress, claims: HashMap::new(), stats: Stats::default() }
+        Writer { pool, progress, claims: HashMap::new(), moved: HashMap::new(), stats: Stats::default() }
     }
 
     pub fn progress(&self) -> &'env Progress {
@@ -328,39 +330,60 @@ impl<'env> Writer<'env> {
         self.claim(path).is_some()
     }
 
-    /// Reserves `path` and its parents as folders, without touching the disk.
-    fn claim_dirs(&mut self, path: &Path) -> Result<(), Error> {
+    /// `path` with a moved folder among its ancestors replaced by where that folder went.
+    fn remap(&self, path: &Path) -> PathBuf {
+        if self.moved.is_empty() {
+            return path.to_path_buf();
+        }
         for ancestor in path.ancestors() {
-            match self.claim(ancestor) {
-                Some(Claim::Dir) => return Ok(()),
-                Some(Claim::File) => {
-                    let error = io::Error::new(io::ErrorKind::AlreadyExists, "a file has this folder's name");
-                    return Err(write_error(ancestor, error));
-                }
-                None => {
-                    self.claims.insert(claim_key(ancestor), Claim::Dir);
-                }
+            if let Some(new) = self.moved.get(&claim_key(ancestor)) {
+                return new.join(path.strip_prefix(ancestor).unwrap_or(Path::new("")));
             }
         }
-        Ok(())
+        path.to_path_buf()
+    }
+
+    /// Reserves `path` and its parents as folders, without touching the disk, and returns the
+    /// path to use. A folder whose name a file already took (`Notes` and `notes/…` are distinct
+    /// on Linux, not on Windows) moves to `notes (2)` together with everything inside it.
+    fn claim_dirs(&mut self, path: &Path) -> PathBuf {
+        let mut path = self.remap(path);
+        loop {
+            let mut fresh = Vec::new();
+            let mut blocked = None;
+            for ancestor in path.ancestors() {
+                match self.claim(ancestor) {
+                    Some(Claim::Dir) => break,
+                    Some(Claim::File) => {
+                        blocked = Some(ancestor.to_path_buf());
+                        break;
+                    }
+                    None => fresh.push(claim_key(ancestor)),
+                }
+            }
+            let Some(file) = blocked else {
+                for key in fresh {
+                    self.claims.insert(key, Claim::Dir);
+                }
+                return path;
+            };
+            let new = next_free(&file, |p| self.taken(p));
+            self.moved.insert(claim_key(&file), new);
+            self.stats.renamed += 1;
+            path = self.remap(&path);
+        }
     }
 
     /// Creates `path` (and its parents) right away. Only for the few top folders of the output.
-    fn make_dir(&mut self, path: &Path) -> Result<(), Error> {
-        self.claim_dirs(path)?;
-        fs::create_dir_all(path).map_err(|e| write_error(path, e))
+    fn make_dir(&mut self, path: &Path) -> Result<PathBuf, Error> {
+        let path = self.claim_dirs(path);
+        fs::create_dir_all(&path).map_err(|e| write_error(&path, e))?;
+        Ok(path)
     }
 
-    /// A directory from an archive; renamed only when a file already has its name. Created by
-    /// the writer pool.
+    /// A directory from an archive, created by the writer pool.
     pub fn dir(&mut self, path: &Path) -> Result<PathBuf, Error> {
-        let path = if self.claim(path) == Some(Claim::File) {
-            self.stats.renamed += 1;
-            next_free(path, |p| self.taken(p))
-        } else {
-            path.to_path_buf()
-        };
-        self.claim_dirs(&path)?;
+        let path = self.claim_dirs(path);
         self.submit(WriteJob::Dir(path.clone()))?;
         self.stats.dirs += 1;
         Ok(path)
@@ -369,16 +392,17 @@ impl<'env> Writer<'env> {
     /// A new directory that must not merge with anything existing (`name (2)` if taken).
     pub fn new_dir(&mut self, path: &Path) -> Result<PathBuf, Error> {
         let path = next_free(path, |p| self.taken(p));
-        self.make_dir(&path)?;
-        Ok(path)
+        self.make_dir(&path)
     }
 
-    /// Reserves the path for a new file: creates its folder, avoids overwriting (duplicates,
+    /// Reserves the path for a new file: reserves its folder, avoids overwriting (duplicates,
     /// names differing only in case).
     fn place_file(&mut self, target: &Path, renamed: bool) -> Result<PathBuf, Error> {
-        if let Some(parent) = target.parent() {
-            self.claim_dirs(parent)?;
-        }
+        let target = match (target.parent(), target.file_name()) {
+            (Some(parent), Some(name)) => self.claim_dirs(parent).join(name),
+            _ => target.to_path_buf(),
+        };
+        let target = target.as_path();
         let path = next_free(target, |p| self.taken(p));
         if renamed || path != target {
             self.stats.renamed += 1;
@@ -518,10 +542,11 @@ impl Drop for Writer<'_> {
 /// Extracts a tar stream into `dest` (created if missing).
 pub fn extract_tar<R: Read>(reader: R, dest: &Path, writer: &mut Writer) -> Result<(), Error> {
     let progress = writer.progress();
-    writer.make_dir(dest)?;
+    let dest = &writer.make_dir(dest)?;
     let mut archive = tar::Archive::new(reader);
-    // Written path of every regular file, by its name in the archive, for hard links.
-    let mut written: HashMap<Vec<u8>, PathBuf> = HashMap::new();
+    // Written path of every regular file, by its normalized name in the archive, for hard links
+    // (archivers differ in writing `./data/x` or `data/x` for the link target).
+    let mut written: HashMap<PathBuf, PathBuf> = HashMap::new();
     let entries = archive.entries().map_err(|e| progress.read_failure(e))?;
     for entry in entries {
         progress.check_cancel()?;
@@ -545,14 +570,17 @@ pub fn extract_tar<R: Read>(reader: R, dest: &Path, writer: &mut Writer) -> Resu
                 progress.set_file(&relative.to_string_lossy());
                 let size = entry.size();
                 let path = writer.file(&mut entry, &target, renamed, Some(size), mtime)?;
-                written.insert(raw_path, path);
+                written.insert(relative, path);
             }
             EntryType::Link => {
-                let source = entry.link_name_bytes().and_then(|name| written.get(name.as_ref()).cloned());
+                let source = entry
+                    .link_name_bytes()
+                    .and_then(|name| safe_relative(&name))
+                    .and_then(|(name, _)| written.get(&name).cloned());
                 match source {
                     Some(source) => {
                         let path = writer.copy(&source, &target, renamed, mtime)?;
-                        written.insert(raw_path, path);
+                        written.insert(relative, path);
                     }
                     None => writer.stats.skipped += 1,
                 }
@@ -585,6 +613,9 @@ pub fn remove_dir(path: &Path) -> bool {
 
 /// Opens a file for reading with a readable error.
 pub fn open_input(path: &Path) -> Result<File, Error> {
+    if path.is_dir() {
+        return Err(Error::NotBackup);
+    }
     File::open(path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => Error::NotFound,
         _ => Error::Read { path: path.to_path_buf(), source: error },

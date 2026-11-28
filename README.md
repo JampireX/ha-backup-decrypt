@@ -136,6 +136,7 @@ Home Assistant runs on Linux, where file names may contain characters Windows do
 | `name.` or `name ` | `name_` | Windows drops trailing dots and spaces |
 | `con.yaml`, `aux`, `nul.txt`, `com1.log`, `lpt2` | `_con.yaml`, `_aux`, … | reserved device names on Windows |
 | `Case.txt` and `case.txt` | `Case.txt` and `case (2).txt` | Windows names are case-insensitive |
+| file `Notes` and folder `notes/` | `Notes` and `notes (2)\` with everything inside | a file and a folder cannot share a name on Windows |
 | symbolic link | skipped, counted | creating symlinks on Windows needs administrator rights |
 | hard link | regular copy of the target file | |
 | device files, FIFOs | skipped, counted | |

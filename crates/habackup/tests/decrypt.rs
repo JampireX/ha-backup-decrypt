@@ -396,3 +396,81 @@ fn cancel_while_writing_removes_output() {
     let left: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(left, vec![std::ffi::OsString::from("many.tar")]);
 }
+
+/// Outer tar with the given members, inner archives built by the caller.
+fn plain_backup(dir: &Path, name: &str, members: &[(&str, Vec<u8>)]) -> PathBuf {
+    let path = dir.join(name);
+    let mut outer = tar::Builder::new(fs::File::create(&path).unwrap());
+    for (member, data) in members {
+        let mut header = tar::Header::new_ustar();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        outer.append_data(&mut header, member, &data[..]).unwrap();
+    }
+    outer.finish().unwrap();
+    path
+}
+
+#[test]
+fn odd_members_and_link_spellings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut inner = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    let mut header = tar::Header::new_gnu();
+    header.set_size(6);
+    header.set_mode(0o644);
+    inner.append_data(&mut header, "./data/a.txt", &b"hello\n"[..]).unwrap();
+    // The link target is spelled without the "./" the file was stored with.
+    let mut link = tar::Header::new_gnu();
+    link.set_entry_type(tar::EntryType::Link);
+    link.set_size(0);
+    inner.append_link(&mut link, "./data/b.txt", "data/a.txt").unwrap();
+    let inner = inner.into_inner().unwrap().finish().unwrap();
+    let path = plain_backup(
+        dir.path(),
+        "odd.tar",
+        &[
+            ("./backup.json", br#"{"name":"odd"}"#.to_vec()),
+            // Named like an archive but far too short to be one, encrypted or not.
+            ("./tiny.tar.gz", b"not much".to_vec()),
+            ("./homeassistant.tar.gz", inner),
+        ],
+    );
+    let info = inspect(&path).unwrap();
+    assert_eq!(info.encryption, Encryption::None);
+    let outcome = decrypt(&path, None, &unpack(), &Progress::new()).unwrap();
+    let out = dir.path().join("odd_decrypted");
+    assert_eq!(fs::read(out.join("tiny.tar.gz")).unwrap(), b"not much");
+    assert!(outcome.warnings.iter().any(|w| w.code == "not_archive" && w.member == "tiny.tar.gz"));
+    assert_eq!(fs::read_to_string(out.join("homeassistant").join("data").join("b.txt")).unwrap(), "hello\n");
+}
+
+#[test]
+fn folder_named_like_a_file_moves_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut inner = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    let mut add = |name: &str, body: &[u8]| {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        inner.append_data(&mut header, name, body).unwrap();
+    };
+    // Distinct on Linux, the same name on Windows.
+    add("data/Notes", b"a file\n");
+    add("data/notes/a.txt", b"a\n");
+    add("data/notes/sub/b.txt", b"b\n");
+    let inner = inner.into_inner().unwrap().finish().unwrap();
+    let path = plain_backup(dir.path(), "clash.tar", &[("./homeassistant.tar.gz", inner)]);
+    let outcome = decrypt(&path, None, &unpack(), &Progress::new()).unwrap();
+    let data = dir.path().join("clash_decrypted").join("homeassistant").join("data");
+    assert_eq!(fs::read_to_string(data.join("Notes")).unwrap(), "a file\n");
+    assert_eq!(fs::read_to_string(data.join("notes (2)").join("a.txt")).unwrap(), "a\n");
+    assert_eq!(fs::read_to_string(data.join("notes (2)").join("sub").join("b.txt")).unwrap(), "b\n");
+    assert!(outcome.stats.renamed >= 1);
+}
+
+#[test]
+fn a_folder_is_not_a_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(inspect(dir.path()), Err(Error::NotBackup)));
+    assert!(matches!(decrypt(dir.path(), None, &unpack(), &Progress::new()), Err(Error::NotBackup)));
+}

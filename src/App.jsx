@@ -155,6 +155,8 @@ function Result({ outcome, onOpen, onAgain }) {
 export default function App() {
   const [pathInput, setPathInput] = useState('');
   const [path, setPath] = useState('');
+  // Bumped on every open, so choosing the same file again reads it again (after a network hiccup).
+  const [reload, setReload] = useState(0);
   const [info, setInfo] = useState(null);
   const [inspecting, setInspecting] = useState(false);
   const [inspectError, setInspectError] = useState(null);
@@ -197,6 +199,7 @@ export default function App() {
     const next = cleanPath(raw);
     setPathInput(next);
     setPath(next);
+    setReload((count) => count + 1);
     setOutputParent(null);
     setOutcome(null);
     setJobError(null);
@@ -270,7 +273,7 @@ export default function App() {
     return () => {
       stale = true;
     };
-  }, [path]);
+  }, [path, reload]);
 
   const infoPath = info?.path;
 
@@ -471,7 +474,17 @@ export default function App() {
           {info && (
             <section className="card">
               <label className="check" title={t.unpackHint}>
-                <input type="checkbox" checked={unpack} disabled={running} onChange={(event) => setUnpack(event.target.checked)} />
+                <input
+                  type="checkbox"
+                  checked={unpack}
+                  disabled={running}
+                  onChange={(event) => {
+                    setUnpack(event.target.checked);
+                    // Other options mean another run: bring the Decrypt button back.
+                    setOutcome(null);
+                    setJobError(null);
+                  }}
+                />
                 <span className="check-title">{t.unpackLabel}</span>
                 <span className="check-hint">{t.unpackHint}</span>
               </label>

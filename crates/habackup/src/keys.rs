@@ -51,6 +51,10 @@ fn is_key_char(byte: u8) -> bool {
 }
 
 /// Finds a Home Assistant backup key anywhere in a text (an emergency kit, a pasted message).
+///
+/// Only a dash may not touch the key: pasting a multi-line emergency kit into a one-line field
+/// drops the line breaks, gluing the key to the words around it ("…Encryption keyABCD-…-YZ12More…").
+/// Seven groups of exactly four with dashes in between are specific enough on their own.
 pub fn find_ha_key(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     if bytes.len() < KEY_LEN {
@@ -61,9 +65,9 @@ pub fn find_ha_key(text: &str) -> Option<String> {
         let shaped = window.iter().enumerate().all(|(index, byte)| {
             if index % (GROUP_LEN + 1) == GROUP_LEN { *byte == b'-' } else { is_key_char(*byte) }
         });
-        let before_ok = start == 0 || !is_key_char(bytes[start - 1]) && bytes[start - 1] != b'-';
+        let before_ok = start == 0 || bytes[start - 1] != b'-';
         let end = start + KEY_LEN;
-        let after_ok = end == bytes.len() || !is_key_char(bytes[end]) && bytes[end] != b'-';
+        let after_ok = end == bytes.len() || bytes[end] != b'-';
         (shaped && before_ok && after_ok).then(|| String::from_utf8_lossy(window).to_ascii_uppercase())
     })
 }
@@ -94,5 +98,9 @@ mod tests {
         assert!(candidates(&kit).contains(&KEY.to_string()));
         assert_eq!(find_ha_key("AB12-CD34-EF56-GH78-IJ90-KL12-MN34-XY12"), None);
         assert_eq!(find_ha_key("no key here"), None);
+        // A multi-line kit pasted into a one-line input loses its line breaks.
+        let glued = kit.replace('\n', "");
+        assert_eq!(find_ha_key(&glued).as_deref(), Some(KEY));
+        assert!(candidates(&glued).contains(&KEY.to_string()));
     }
 }
