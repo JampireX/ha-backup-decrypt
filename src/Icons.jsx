@@ -14,6 +14,7 @@ const PATHS = {
   refresh: 'M20 11a8 8 0 0 0-14.9-3.9L4 9M4 4v5h5M4 13a8 8 0 0 0 14.9 3.9L20 15M20 20v-5h-5',
   home: 'M3 11l9-7 9 7M5 10v10h14V10',
   spinner: 'M12 3a9 9 0 1 0 9 9',
+  chevron: 'M9 6l6 6-6 6',
 };
 
 export default function Icon({ name, size = 16, className = '' }) {

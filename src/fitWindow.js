@@ -6,7 +6,7 @@ const SCREEN_MARGIN = 12;
 /** Difference in logical pixels treated as the same height (rounding of physical pixels). */
 const TOLERANCE = 2;
 /** Same as `minHeight` of the window in tauri.conf.json. */
-const MIN_HEIGHT = 200;
+const MIN_HEIGHT = 90;
 
 /**
  * Keeps the window exactly as tall as its content: the window opens at that height and grows or

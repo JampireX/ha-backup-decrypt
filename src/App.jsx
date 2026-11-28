@@ -46,31 +46,33 @@ function ErrorBox({ error }) {
   );
 }
 
+/** Key check result, shown on the right of the key card's header. */
 function KeyStatus({ state }) {
+  if (state.status === 'error') {
+    return (
+      <span className="key-status err" title={errorText(state.error)}>
+        <Icon name="alert" size={14} />
+        {errorText(state.error)}
+      </span>
+    );
+  }
   const map = {
     checking: ['spinner', 'muted', t.keyChecking],
     valid: ['check', 'ok', state.normalized ? t.keyValidNormalized : t.keyValid],
     invalid: ['x', 'err', t.keyInvalid],
   };
-  if (state.status === 'error') {
-    return (
-      <div className="key-status err">
-        <Icon name="alert" size={14} />
-        {errorText(state.error)}
-      </div>
-    );
-  }
   const entry = map[state.status];
-  if (!entry) return <div className="key-status muted">{t.keyHint}</div>;
+  if (!entry) return null;
   const [icon, tone, text] = entry;
   return (
-    <div className={`key-status ${tone}`}>
+    <span className={`key-status ${tone}`}>
       <Icon name={icon} size={14} />
       {text}
-    </div>
+    </span>
   );
 }
 
+/** Takes the place of the Decrypt button while the job runs. */
 function Progress({ progress, info, cancelling, onCancel }) {
   const total = progress?.total || info?.size || 0;
   const read = progress?.read || 0;
@@ -78,29 +80,30 @@ function Progress({ progress, info, cancelling, onCancel }) {
   const member = info?.members.find((m) => m.name === progress?.member);
   const memberLabel = member?.title ? `${member.title} · ${member.name}` : progress?.member;
   return (
-    <section className="card progress-card" aria-live="polite">
+    <div className="progress" aria-live="polite">
       <div className="progress-head">
         <span className="progress-member">{memberLabel || t.preparing}</span>
+        <span className="progress-count">
+          {t.files(progress?.files || 0)} · {formatBytes(progress?.written || 0)}
+        </span>
         <span className="progress-percent">{percent}%</span>
       </div>
       <div className="progress-track">
         <div className="progress-fill" style={{ transform: `scaleX(${percent / 100})` }} />
       </div>
-      <div className="progress-file selectable" title={progress?.file || ''}>
-        {progress?.file || ' '}
-      </div>
       <div className="progress-foot">
-        <span>
-          {t.files(progress?.files || 0)} · {formatBytes(progress?.written || 0)}
+        <span className="progress-file selectable" title={progress?.file || ''}>
+          {progress?.file || ' '}
         </span>
-        <button type="button" className="button" onClick={onCancel} disabled={cancelling}>
+        <button type="button" className="button small" onClick={onCancel} disabled={cancelling}>
           {cancelling ? t.cancelling : t.cancel}
         </button>
       </div>
-    </section>
+    </div>
   );
 }
 
+/** Takes the place of the Decrypt button when the job is done. */
 function Result({ outcome, onOpen, onAgain }) {
   const { stats } = outcome;
   const notes = [];
@@ -112,20 +115,16 @@ function Result({ outcome, onOpen, onAgain }) {
     if (warning.code === 'not_archive') notes.push(t.warnNotArchive(warning.member));
   }
   return (
-    <section className="card result-card">
+    <div className="result">
       <div className="result-head">
         <span className="result-badge">
-          <Icon name="check" size={18} />
+          <Icon name="check" size={14} />
         </span>
-        <div>
-          <div className="result-title">{t.doneTitle}</div>
-          <div className="result-sub">
-            {t.files(stats.files)} · {formatBytes(stats.bytes)}
-          </div>
-        </div>
+        <span className="result-title">{t.doneTitle}</span>
+        <span className="result-sub">
+          {t.files(stats.files)} · {formatBytes(stats.bytes)}
+        </span>
       </div>
-      <div className="field-label">{outcome.encrypted ? t.doneEncrypted : t.donePlain}</div>
-      <div className="path-box selectable">{outcome.outputDir}</div>
       {notes.length > 0 && (
         <ul className="result-notes">
           {notes.map((note) => (
@@ -142,7 +141,7 @@ function Result({ outcome, onOpen, onAgain }) {
           {t.again}
         </button>
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -350,9 +349,6 @@ export default function App() {
       <main className="content" ref={contentRef}>
         <div className="content-inner" ref={innerRef}>
           <section className="card">
-            <label className="field-label" htmlFor="backup-path">
-              {t.backupLabel}
-            </label>
             <form
               className="row"
               onSubmit={(event) => {
@@ -363,6 +359,7 @@ export default function App() {
               <input
                 id="backup-path"
                 className="input mono"
+                aria-label={t.backupLabel}
                 value={pathInput}
                 placeholder={t.pathPlaceholder}
                 spellCheck={false}
@@ -388,9 +385,12 @@ export default function App() {
 
           {info && encrypted && (
             <section className="card">
-              <label className="field-label" htmlFor="backup-key">
-                {t.keyLabel}
-              </label>
+              <div className="card-head">
+                <label className="field-label" htmlFor="backup-key">
+                  {t.keyLabel}
+                </label>
+                <KeyStatus state={keyState} />
+              </div>
               <div className="row">
                 <div className={`input-wrap key-${keyState.status}`}>
                   <input
@@ -400,6 +400,7 @@ export default function App() {
                     type={showKey ? 'text' : 'password'}
                     value={key}
                     placeholder={t.keyPlaceholder}
+                    title={t.keyHint}
                     spellCheck={false}
                     autoComplete="off"
                     disabled={running}
@@ -424,39 +425,39 @@ export default function App() {
                   {t.keyFromFile}
                 </button>
               </div>
-              <KeyStatus state={keyState} />
+              {!key && <div className="hint">{t.keyHint}</div>}
               <ErrorBox error={keyError} />
             </section>
           )}
 
           {info && (
             <section className="card">
-              <label className="check">
+              <label className="check" title={t.unpackHint}>
                 <input type="checkbox" checked={unpack} disabled={running} onChange={(event) => setUnpack(event.target.checked)} />
-                <span>
-                  <span className="check-title">{t.unpackLabel}</span>
-                  <span className="check-hint">{t.unpackHint}</span>
-                </span>
+                <span className="check-title">{t.unpackLabel}</span>
+                <span className="check-hint">{t.unpackHint}</span>
               </label>
-              <div className="field-label">{t.outputLabel}</div>
-              <div className="path-box selectable">{info.outputDir}</div>
-              <div className="actions">
-                <button type="button" className="button primary large" onClick={start} disabled={!canStart}>
-                  <Icon name={encrypted ? 'unlock' : 'archive'} />
-                  {encrypted ? t.decrypt : t.extract}
-                </button>
+              <div className="output">
+                <span className="output-label">{t.outputLabel}</span>
+                {/* Right-to-left box: a long path is cut at its start, the folder name stays visible. */}
+                <span className="output-path selectable" title={outcome?.outputDir || info.outputDir}>
+                  <bdi>{outcome?.outputDir || info.outputDir}</bdi>
+                </span>
               </div>
+              {running && <Progress progress={progress} info={info} cancelling={cancelling} onCancel={cancel} />}
+              {!running && outcome && (
+                <Result outcome={outcome} onOpen={() => api.openFolder(outcome.outputDir).catch(setJobError)} onAgain={reset} />
+              )}
+              {!running && <ErrorBox error={jobError} />}
+              {!running && !outcome && (
+                <div className="actions">
+                  <button type="button" className="button primary" onClick={start} disabled={!canStart}>
+                    <Icon name={encrypted ? 'unlock' : 'archive'} />
+                    {encrypted ? t.decrypt : t.extract}
+                  </button>
+                </div>
+              )}
             </section>
-          )}
-
-          {running && <Progress progress={progress} info={info} cancelling={cancelling} onCancel={cancel} />}
-          {!running && jobError && (
-            <section className="card">
-              <ErrorBox error={jobError} />
-            </section>
-          )}
-          {!running && outcome && (
-            <Result outcome={outcome} onOpen={() => api.openFolder(outcome.outputDir).catch(setJobError)} onAgain={reset} />
           )}
         </div>
       </main>

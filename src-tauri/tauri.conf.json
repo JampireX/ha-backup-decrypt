@@ -17,9 +17,9 @@
         "title": "HA Backup Decrypt",
         "visible": false,
         "width": 720,
-        "height": 260,
+        "height": 110,
         "minWidth": 520,
-        "minHeight": 200,
+        "minHeight": 90,
         "center": true,
         "resizable": true,
         "dragDropEnabled": true

@@ -10,24 +10,22 @@ export const t = {
   keyLabel: 'Encryption key',
   keyPlaceholder: 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX',
   keyFromFile: 'From file…',
-  keyHint: 'The key from the Home Assistant emergency kit. For older backups, the password set when they were created.',
+  keyHint: 'From the Home Assistant emergency kit; for older backups, the password set when they were made.',
   keyChecking: 'Checking the key…',
   keyValid: 'The key matches',
-  keyValidNormalized: 'The key matches (spaces, case and dashes adjusted)',
+  keyValidNormalized: 'The key matches (spacing and case fixed)',
   keyInvalid: 'This key does not match the backup',
   showKey: 'Show key',
   hideKey: 'Hide key',
   unpackLabel: 'Unpack inner archives',
   unpackHint: 'Folders with files instead of decrypted homeassistant.tar.gz and other archives',
-  outputLabel: 'Output folder',
+  outputLabel: 'Output',
   decrypt: 'Decrypt',
   extract: 'Extract',
   cancel: 'Cancel',
   cancelling: 'Cancelling…',
   preparing: 'Preparing…',
   doneTitle: 'Done',
-  doneEncrypted: 'The backup was decrypted into',
-  donePlain: 'The backup was extracted into',
   openFolder: 'Open folder',
   again: 'Another backup',
   statsRenamed: (n) => `${n} ${n === 1 ? 'name' : 'names'} changed to be valid on Windows`,
@@ -43,7 +41,7 @@ export const t = {
   metaEncryption: 'Encryption',
   typeFull: 'Full',
   typePartial: 'Partial',
-  contents: 'Contents',
+  contents: (n) => `Contents · ${n} parts`,
   noMeta: 'No backup.json found. This may not be a Home Assistant backup, but its files can still be extracted.',
   singleNote: 'A single archive taken out of a backup',
   encNone: 'None',
@@ -107,7 +105,11 @@ export function formatDate(text) {
   if (!text) return '';
   const date = new Date(text);
   if (Number.isNaN(date.getTime())) return text;
-  return date.toLocaleString(LOCALE, { dateStyle: 'long', timeStyle: 'short' });
+  return date.toLocaleString(LOCALE, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+export function encryptionShort(encryption) {
+  return { none: t.notEncrypted, v1: 'SecureTar v1', v2: 'SecureTar v2', v3: 'SecureTar v3' }[encryption] || encryption;
 }
 
 export function encryptionName(encryption) {
